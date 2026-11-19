@@ -498,12 +498,25 @@ unsigned gvdp_begin_scanline(GVDP *v, int line)
 
 /* ---- Rendering ------------------------------------------------------------ */
 /* Per-scanline sprite layer, filled by the sprite engine and read by the
- * compositor below. */
-static uint8_t s_spr_idx[GVDP_MAX_WIDTH];   /* palette index 0..63            */
-static uint8_t s_spr_op [GVDP_MAX_WIDTH];   /* opaque sprite pixel            */
-static uint8_t s_spr_hi [GVDP_MAX_WIDTH];   /* sprite priority bit            */
-static uint8_t s_spr_shadow_op[GVDP_MAX_WIDTH]; /* operator: force shadow     */
-static uint8_t s_spr_hilite_op[GVDP_MAX_WIDTH]; /* operator: highlight        */
+ * compositor below. One per thread: gvdp_render_scanline may run on several
+ * threads at once, each on its own GVDP (a host rendering copies of the VDP
+ * state in parallel, e.g. frames interpolated between two real ones); every
+ * other piece of render state is in the GVDP or read-only while rendering.
+ * The two render functions alias them to locals once (TLS lookups stay out of
+ * the per-pixel loops). */
+#if defined(_MSC_VER) && !defined(__clang__)
+#define GVDP_TLS __declspec(thread)
+#else
+#define GVDP_TLS __thread
+#endif
+static GVDP_TLS uint8_t t_spr_idx[GVDP_MAX_WIDTH];   /* palette index 0..63            */
+static GVDP_TLS uint8_t t_spr_op [GVDP_MAX_WIDTH];   /* opaque sprite pixel            */
+static GVDP_TLS uint8_t t_spr_hi [GVDP_MAX_WIDTH];   /* sprite priority bit            */
+static GVDP_TLS uint8_t t_spr_shadow_op[GVDP_MAX_WIDTH]; /* operator: force shadow     */
+static GVDP_TLS uint8_t t_spr_hilite_op[GVDP_MAX_WIDTH]; /* operator: highlight        */
+#define GVDP_SPRITE_LAYER_LOCALS \
+    uint8_t *const s_spr_idx = t_spr_idx, *const s_spr_op = t_spr_op, *const s_spr_hi = t_spr_hi, \
+            *const s_spr_shadow_op = t_spr_shadow_op, *const s_spr_hilite_op = t_spr_hilite_op
 
 /* ---- Widescreen (16:9) opt-in --------------------------------------------
  * Extra pixels rendered on EACH side of the authentic active window. 0 =
@@ -633,6 +646,7 @@ static void sprite_render_line(GVDP *v, int line, int total, int offset, int shi
     /* `total` = output columns this row (incl. widescreen margins / pillarbox);
      * `offset` = output column that authentic screen column 0 maps to (centers
      * the view in the canvas). */
+    GVDP_SPRITE_LAYER_LOCALS;
     memset(s_spr_op, 0, (size_t)total);
     memset(s_spr_shadow_op, 0, (size_t)total);
     memset(s_spr_hilite_op, 0, (size_t)total);
@@ -653,7 +667,7 @@ static void sprite_render_line(GVDP *v, int line, int total, int offset, int shi
      * that is at least partly visible collide also where they fall outside the
      * screen. */
     enum { SPR_BORDER = 32 };
-    static uint8_t drawn_buf[GVDP_MAX_WIDTH + 2 * SPR_BORDER];
+    static GVDP_TLS uint8_t drawn_buf[GVDP_MAX_WIDTH + 2 * SPR_BORDER];
     uint8_t *drawn = drawn_buf + SPR_BORDER;
     memset(drawn_buf, 0, (size_t)total + 2 * SPR_BORDER);
     /* The border columns keep earlier lines' sprite pixels (v->spr_edge), except where this
@@ -896,6 +910,7 @@ static void fetch_plane_span(const GVDP *v, uint8_t *out, int count,
  * space with 8x16 cells. */
 int gvdp_render_scanline(GVDP *v, int line, uint8_t *out)
 {
+    GVDP_SPRITE_LAYER_LOCALS;
     int w = gvdp_screen_width(v);
     int content_extra = clamp_ws_extra(w);  /* genuine widened content per side; 0 = authentic */
     int content_block = w + 2 * content_extra;
