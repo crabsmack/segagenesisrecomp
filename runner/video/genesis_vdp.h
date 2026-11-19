@@ -264,7 +264,11 @@ int gvdp_output_height(const GVDP *v);          /* raster height x2 in IM2     *
 /* ---- Rendering ------------------------------------------------------------ */
 /* Render one active scanline into `out` as palette indices (see GVDP_PALETTE_*
  * for shadow/highlight offsets). `out` must hold at least gvdp_screen_width()
- * entries. Returns the number of pixels written. */
+ * entries. Returns the number of pixels written.
+ * Reentrant across threads for distinct GVDPs (its scratch is per thread; the
+ * host sprite callback, if set, must be too): a host may render copies of the
+ * VDP state in parallel. The widescreen, sprite-limit and host-palette
+ * settings are shared and must not change meanwhile. */
 int gvdp_render_scanline(GVDP *v, int line, uint8_t *out);
 const char *gvdp_plane_implementation(void);
 
