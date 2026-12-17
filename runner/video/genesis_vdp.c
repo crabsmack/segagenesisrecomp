@@ -709,8 +709,10 @@ static int sprite_draw_one(SprLine *L, int y, int height, uint8_t sz, uint16_t a
      * widescreen so the high bit survives to the sprite table. */
     int screen_x  = xword - 128 + L->offset;  /* +offset: center in the output canvas */
 
-    /* Sprite masking (9-bit X as the reference parses it). */
-    if (xword & 0x1FF) L->spr_ovr = 1;
+    /* Sprite masking (9-bit X as the reference parses it). With a widescreen margin or canvas armed
+     * the sprite X is 10 bits (above): a sprite a host moved to X 512 (a right-margin pin) is at
+     * screen x 384, not at X 0, and must not mask the rest of its lines. */
+    if (xword & ((s_ws_extra || s_ws_canvas_w) ? 0x3FF : 0x1FF)) L->spr_ovr = 1;
     else if (L->spr_ovr) L->masked = 1;
 
     int tile = attr & 0x07FF;
