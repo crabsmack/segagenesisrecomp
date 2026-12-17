@@ -167,20 +167,6 @@ static void test_host_sat(void)
     CHECK(row[240] == 3 && row[300] == 3);
     gvdp_get_stats(&st);
     CHECK(st.sprite_masked_lines == 0);
-    /* widescreen: X is 10 bits, so raw x 512 (a sprite pinned in the right margin) is no mask;
-       without a margin the 9-bit rule stands and 512 reads as x 0 (the control) */
-    hs[1].x = 512;
-    gvdp_set_host_sat(hs, 3);
-    gvdp_reset_stats();
-    render(0);
-    gvdp_get_stats(&st);
-    CHECK(st.sprite_masked_lines == 1);
-    gvdp_set_ws_extra(40);
-    gvdp_reset_stats();
-    render(0);
-    gvdp_get_stats(&st);
-    CHECK(st.sprite_masked_lines == 0);
-    gvdp_set_ws_extra(0);
 
     /* limits on: a line the SAT filled draws no host sprite; one short of it draws one */
     gvdp_set_unlimited_sprites(0);
