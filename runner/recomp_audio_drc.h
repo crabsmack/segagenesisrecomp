@@ -340,30 +340,88 @@ static void rab__sample_at(const rab_bridge *b, double pos, float *s) {
     s[0] = s0; s[1] = (ch == 2) ? s1 : 0.0f;
 }
 
+/* Normalized cross-correlation (ch0) of the W samples ending at x[e] with the W ending at x[e - L]. */
+static double rab__match(const float *x, int e, int L, int W) {
+    double num = 0.0, d1 = 0.0, d2 = 0.0;
+    for (int k = 0; k < W; ++k) {
+        float a = x[e - k], c = x[e - L - k];
+        num += (double)a * c; d1 += (double)a * a; d2 += (double)c * c;
+    }
+    return num / (sqrt(d1 * d2) + 1e-9);
+}
+
 /* Choose a loop length (source frames) ending at end_i whose period best matches
  * the signal one period earlier (normalized cross-correlation on ch0), so the
- * loop wrap is pitch-continuous instead of buzzy. */
+ * loop wrap is pitch-continuous instead of buzzy.
+ *
+ * It runs in the audio callback, under the producer's lock, so its cost must stay
+ * far below one device buffer: a full search at the Genesis' 223.7 kHz source rate
+ * is 4,475 lags x 1,118 samples (5 M steps), longer than a 21 ms buffer on a phone.
+ * There it stalled the producer, which starved the ring again: a loop it never left.
+ * So: a coarse search over block averages at about 11 kHz, then the exact one
+ * around the best few coarse lags. */
+#define RAB_COARSE_MAX 1024
+#define RAB_COARSE_BEST 3
 static double rab__find_loop_len(const rab_bridge *b, int64_t end_i) {
     int ch = b->cfg.channels;
     double sr = b->cfg.source_rate;
     int Lmin = (int)(b->cfg.stretch_min_ms * sr / 1000.0); if (Lmin < 1) Lmin = 1;
     int Lmax = (int)(b->cfg.stretch_max_ms * sr / 1000.0); if (Lmax < Lmin) Lmax = Lmin;
-    int W = Lmin; if (W < 1) W = 1;
+    int W = Lmin;
     int64_t oldest = (int64_t)b->in_count - b->cap + b->half + 2;
     if (oldest < (int64_t)b->half) oldest = (int64_t)b->half;
-    while (Lmax > Lmin && (end_i - Lmax - W) < oldest) Lmax--;
-    if ((end_i - Lmax - W) < oldest) return (double)Lmin;
-    double best = -1e30; int bestL = Lmin;
-    for (int L = Lmin; L <= Lmax; ++L) {
-        double num = 0.0, d1 = 0.0, d2 = 0.0;
-        for (int k = 0; k < W; ++k) {
-            float a = b->ring[((end_i - k)     % b->cap) * ch];
-            float c = b->ring[((end_i - L - k) % b->cap) * ch];
-            num += (double)a * c; d1 += (double)a * a; d2 += (double)c * c;
+    int64_t room = end_i - W - oldest;
+    if (room < Lmin) return (double)Lmin;
+    if (Lmax > room) Lmax = (int)room;
+
+    int D = (int)(sr / 11000.0); if (D < 1) D = 1;
+    while ((Lmax + W) / D + 2 > RAB_COARSE_MAX) D++;
+
+    /* block averages, newest last: lo[n - 1] covers the D samples ending at end_i */
+    float lo[RAB_COARSE_MAX];
+    int n = (Lmax + W) / D;
+    int64_t m = (end_i - (int64_t)n * D + 1) % b->cap;
+    for (int i = 0; i < n; ++i) {
+        float s = 0.0f;
+        for (int k = 0; k < D; ++k) {
+            s += b->ring[m * ch];
+            if (++m == b->cap) m = 0;
         }
-        double r = num / (sqrt(d1 * d2) + 1e-9);
-        if (r > best) { best = r; bestL = L; }
+        lo[i] = s / (float)D;
     }
+    int w = W / D, l0 = (Lmin + D - 1) / D, l1 = n - w;
+    if (w < 1 || l0 > l1) return (double)Lmin;
+    double top[RAB_COARSE_BEST]; int at[RAB_COARSE_BEST], tops = 0;
+    double r0 = -2.0, r1 = rab__match(lo, n - 1, l0, w);
+    for (int l = l0; l <= l1; ++l) {
+        double r2 = l < l1 ? rab__match(lo, n - 1, l + 1, w) : -2.0;
+        if (r1 >= r0 && r1 >= r2) {   /* a peak: kept if among the best */
+            int p = tops < RAB_COARSE_BEST ? tops++ : RAB_COARSE_BEST;
+            while (p > 0 && r1 > top[p - 1]) {
+                if (p < RAB_COARSE_BEST) { top[p] = top[p - 1]; at[p] = at[p - 1]; }
+                --p;
+            }
+            if (p < RAB_COARSE_BEST) { top[p] = r1; at[p] = l; }
+        }
+        r0 = r1; r1 = r2;
+    }
+
+    /* the exact correlation within a block either side of each */
+    double best = -1e30; int bestL = Lmin;
+    for (int t = 0; t < tops; ++t)
+        for (int L = at[t] * D - D; L <= at[t] * D + D; ++L) {
+            if (L < Lmin || L > Lmax) continue;
+            double num = 0.0, d1 = 0.0, d2 = 0.0;
+            int64_t x = (end_i - W + 1) % b->cap, y = (end_i - L - W + 1) % b->cap;
+            for (int k = 0; k < W; ++k) {
+                float a = b->ring[x * ch], c = b->ring[y * ch];
+                num += (double)a * c; d1 += (double)a * a; d2 += (double)c * c;
+                if (++x == b->cap) x = 0;
+                if (++y == b->cap) y = 0;
+            }
+            double r = num / (sqrt(d1 * d2) + 1e-9);
+            if (r > best) { best = r; bestL = L; }
+        }
     return (double)bestL;
 }
 
