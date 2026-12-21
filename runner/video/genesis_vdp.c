@@ -514,9 +514,11 @@ static GVDP_TLS uint8_t t_spr_op [GVDP_MAX_WIDTH];   /* opaque sprite pixel     
 static GVDP_TLS uint8_t t_spr_hi [GVDP_MAX_WIDTH];   /* sprite priority bit            */
 static GVDP_TLS uint8_t t_spr_shadow_op[GVDP_MAX_WIDTH]; /* operator: force shadow     */
 static GVDP_TLS uint8_t t_spr_hilite_op[GVDP_MAX_WIDTH]; /* operator: highlight        */
+static GVDP_TLS uint8_t t_spr_ord[GVDP_MAX_WIDTH];   /* link position of the pixel's sprite (where op) */
 #define GVDP_SPRITE_LAYER_LOCALS \
     uint8_t *const s_spr_idx = t_spr_idx, *const s_spr_op = t_spr_op, *const s_spr_hi = t_spr_hi, \
-            *const s_spr_shadow_op = t_spr_shadow_op, *const s_spr_hilite_op = t_spr_hilite_op
+            *const s_spr_shadow_op = t_spr_shadow_op, *const s_spr_hilite_op = t_spr_hilite_op, \
+            *const s_spr_ord = t_spr_ord
 
 /* ---- Widescreen (16:9) opt-in --------------------------------------------
  * Extra pixels rendered on EACH side of the authentic active window. 0 =
@@ -764,6 +766,7 @@ static void sprite_render_line(GVDP *v, int line, int total, int offset, int shi
                         s_spr_idx[sx] = (uint8_t)(pal * 16 + nib);
                         s_spr_op[sx] = 1;
                         s_spr_hi[sx] = (uint8_t)pri;
+                        s_spr_ord[sx] = (uint8_t)n;
                         drawn[sx] = 1;
                     }
                 }
@@ -792,6 +795,7 @@ static void sprite_render_line(GVDP *v, int line, int total, int offset, int shi
                     s_spr_idx[sx] = (uint8_t)(pal * 16 + nib);
                     s_spr_op[sx]  = 1;
                     s_spr_hi[sx]  = (uint8_t)pri;
+                    s_spr_ord[sx] = (uint8_t)n;
                     drawn[sx] = 1;
                 }
             }
@@ -974,7 +978,7 @@ int gvdp_render_scanline(GVDP *v, int line, uint8_t *out)
     /* Sprite layer for this output row (placed in centered output-column space). */
     sprite_render_line(v, line, total, offset, hs_b & 0x0F);
     if (s_host_sprites) {
-        GVDPSpriteLayer layer = { line, total, offset, s_spr_idx, s_spr_op, s_spr_hi };
+        GVDPSpriteLayer layer = { line, total, offset, s_spr_idx, s_spr_op, s_spr_hi, s_spr_ord };
         s_host_sprites(s_host_sprites_user, v, &layer);
     }
 
