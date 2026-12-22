@@ -8,10 +8,14 @@
 static GVDP v;
 static int calls, high, color = 2;
 static void word(unsigned a,unsigned n) { v.vram[a]=n>>8; v.vram[a+1]=n; }
+/* the VDP reads y, size and link from its sprite cache (as the hardware): fill it from the table */
+static void sat_sync(void) { for (unsigned a=0xF800;a<0xFA80;++a) gvdp_sat_byte(&v,(uint16_t)a,v.vram[a]); }
 static void draw(void *user, const GVDP *vdp, const GVDPSpriteLayer *layer)
 {
     CHECK(user==&calls && vdp==&v && layer->total==320 && layer->offset==0);
     ++calls;
+    /* each native pixel's link position: the first sprite 0, the one it links to 1 */
+    CHECK(layer->order && layer->opaque[4] && layer->order[4]==0 && layer->opaque[28] && layer->order[28]==1);
     for (int x=0;x<32;++x) {
         if (layer->opaque[x]) continue;
         layer->index[x]=(uint8_t)color; layer->opaque[x]=1; layer->high[x]=(uint8_t)high;
@@ -24,8 +28,11 @@ int main(void)
     v.reg[1]=64; v.reg[2]=0x30; v.reg[4]=7; v.reg[5]=0x7C;
     v.reg[12]=1; v.reg[13]=0x3F;
     memset(v.vram+32,0x11,128);
-    word(0xF800,128); v.vram[0xF802]=0; v.vram[0xF803]=0;  /* one 8x8 native sprite */
+    word(0xF800,128); v.vram[0xF802]=0; v.vram[0xF803]=1;  /* two 8x8 native sprites, 0 -> 1 */
     word(0xF804,0x0001); word(0xF806,128);
+    word(0xF808,128); v.vram[0xF80A]=0; v.vram[0xF80B]=0;  /* the second at x 24..31 */
+    word(0xF80C,0x0001); word(0xF80E,128+24);
+    sat_sync();
     word(0xC004,0xA002);                                  /* plane A x=16..23: high, palette 1 */
     gvdp_render_scanline(&v,0,row);
     CHECK(row[4]==1 && row[12]==0 && row[20]==17);

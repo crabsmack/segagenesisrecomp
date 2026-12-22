@@ -140,6 +140,9 @@ typedef struct GVDPSpriteLayer {
     uint8_t *index;   /* CRAM 0..63, or GVDP_HOST_PALETTE_BASE + host slot */
     uint8_t *opaque;
     uint8_t *high;    /* sprite priority bit */
+    uint8_t *order;   /* where opaque: the link position (0-79) of the sprite that drew the pixel, so
+                         a host sprite can go between the VDP's own (in front of those after a given
+                         position); the callback may write its own values */
 } GVDPSpriteLayer;
 typedef void (*GVDPHostSprites)(void *user, const struct GVDP *v,
                                 const GVDPSpriteLayer *layer);
