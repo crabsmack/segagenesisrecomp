@@ -208,6 +208,22 @@ void audio_set_playback_enabled(int enabled)
     if (enabled)
         SDL_PauseAudioDevice(s_dev, 0);
 }
+void audio_fade_out(void)
+{
+    if (s_dev == 0 || !s_playback_enabled) return;
+    SDL_LockAudioDevice(s_dev);
+    /* an unprimed bridge holds its last sample and fades it: keep those two */
+    float last[2] = { s_bridge.last_out[0], s_bridge.last_out[1] };
+    double gain = s_bridge.gain;
+    rab_reset(&s_bridge);
+    s_bridge.last_out[0] = last[0];
+    s_bridge.last_out[1] = last[1];
+    s_bridge.gain = gain;
+    SDL_UnlockAudioDevice(s_dev);
+    SDL_Delay(60);   /* the device's queued buffers (1024 frames each), then the fade */
+    audio_set_playback_enabled(0);
+}
+
 void audio_discard_playback(void)
 {
     if (!s_dev) return;

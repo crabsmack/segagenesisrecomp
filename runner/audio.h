@@ -21,6 +21,10 @@ void audio_set_master_volume(int pct);
  * state, so turbo is silent and normal-speed playback resumes cleanly. WAV
  * capture is independent and remains active. */
 void audio_set_playback_enabled(int enabled);
+/* Playback off without a click: the last sample fades out (3 ms) and the device
+ * plays that before it is paused. Waits about 60 ms. On again with
+ * audio_set_playback_enabled(1). */
+void audio_fade_out(void);
 /* Discard device/DRC samples from the timeline abandoned by a quickload. */
 void audio_discard_playback(void);
 
