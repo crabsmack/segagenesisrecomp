@@ -77,6 +77,10 @@ uint32_t s_master_accum = 0; /* leftover MASTER cycles below one sample */
  *   out = ((in + prevIn)*SAMPLE_MAGIC + prevOut*OUTPUT_MAGIC) >> 16 */
 constexpr int32_t FM_LPF_SAMPLE_MAGIC = 9484;  /* round(1.000 * 65536 / 6.910) */
 constexpr int32_t FM_LPF_OUTPUT_MAGIC = 46568; /* round(4.910 * 65536 / 6.910) */
+/* ym2612_set_light_filter(1): fm_shadow.cpp's gentle one-pole instead, out = 0.90 in + 0.10 prevOut */
+constexpr int32_t FM_LIGHT_SAMPLE_MAGIC = 58982;
+constexpr int32_t FM_LIGHT_OUTPUT_MAGIC = 6554;
+int     s_light_filter = 0;
 int32_t s_fm_lpf_prev[2] = {0, 0};
 int32_t s_fm_lpf_out[2]  = {0, 0};
 
@@ -87,8 +91,12 @@ inline int16_t clamp16(int32_t v) {
 }
 
 inline int32_t fm_lpf(int ch, int32_t in) {
-    int64_t o = ((int64_t)(in + s_fm_lpf_prev[ch]) * FM_LPF_SAMPLE_MAGIC
-               + (int64_t)s_fm_lpf_out[ch] * FM_LPF_OUTPUT_MAGIC) / 65536;
+    int64_t o;
+    if (s_light_filter)
+        o = ((int64_t)in * FM_LIGHT_SAMPLE_MAGIC + (int64_t)s_fm_lpf_out[ch] * FM_LIGHT_OUTPUT_MAGIC) / 65536;
+    else
+        o = ((int64_t)(in + s_fm_lpf_prev[ch]) * FM_LPF_SAMPLE_MAGIC
+             + (int64_t)s_fm_lpf_out[ch] * FM_LPF_OUTPUT_MAGIC) / 65536;
     s_fm_lpf_prev[ch] = in;
     int32_t out = clamp16((int32_t)o);
     s_fm_lpf_out[ch] = out;
@@ -139,6 +147,9 @@ extern "C" void ym2612_set_model(int model) {
     s_chip_3438 = nullptr;
     if (s_inited) ym2612_init();
 }
+
+/* The output low-pass: 0 the console's (the default), 1 a lighter one (ym2612.h). */
+extern "C" void ym2612_set_light_filter(int on) { s_light_filter = on ? 1 : 0; }
 
 extern "C" void ym2612_advance(uint32_t cycles_master) {
     if (!s_inited) ym2612_init();
