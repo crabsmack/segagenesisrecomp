@@ -587,6 +587,27 @@ void gvdp_set_bgdiag(int on) { s_ws_bgdiag = on; }
 static int s_ws_authentic_budget = 0;
 void gvdp_set_ws_authentic_sprite_budget(int on) { s_ws_authentic_budget = on ? 1 : 0; }
 
+/* The host's rewrite of a line's planes, and signed sprite x (genesis_vdp.h). */
+static GVDPPlaneHook s_plane_hook;
+int gvdp_set_plane_hook(GVDPPlaneHook hook)
+{
+#if GENESIS_BATCHED_PLANES
+    s_plane_hook = hook;
+    return 1;
+#else
+    s_plane_hook = NULL;
+    return hook == NULL;
+#endif
+}
+static int s_signed_sprite_x;
+void gvdp_set_signed_sprite_x(int on) { s_signed_sprite_x = on != 0; }
+int  gvdp_signed_sprite_x(void) { return s_signed_sprite_x; }
+static int sprite_xword(uint16_t w) { return s_signed_sprite_x ? (int)(int16_t)w : (int)(w & 0x3FF); }
+static int sprite_x_masks(int xword)
+{
+    return s_signed_sprite_x ? (uint16_t)xword == GVDP_SPRITE_X_MASK : (xword & 0x1FF) == 0;
+}
+
 /* Margin 2-cell V-scroll columns, indexed col - GVDP_WS_VCOL_FIRST. */
 #define WS_VCOL_N (GVDP_WS_VCOL_LAST - GVDP_WS_VCOL_FIRST + 1)
 static uint16_t s_ws_vcol[WS_VCOL_N][2];
@@ -710,7 +731,7 @@ static int sprite_draw_one(SprLine *L, int y, int height, uint8_t sz, uint16_t a
     int screen_x  = xword - 128 + L->offset;  /* +offset: center in the output canvas */
 
     /* Sprite masking (9-bit X as the reference parses it). */
-    if (xword & 0x1FF) L->spr_ovr = 1;
+    if (!sprite_x_masks(xword)) L->spr_ovr = 1;
     else if (L->spr_ovr) L->masked = 1;
 
     int tile = attr & 0x07FF;
@@ -861,7 +882,7 @@ static void sprite_render_line(GVDP *v, int line, int total, int offset, int shi
 
         if (line >= y && line < y + height) {
             uint16_t attr = vram_read_word(v, (uint16_t)(e + 4));
-            int xword     = vram_read_word(v, (uint16_t)(e + 6)) & 0x3FF;
+            int xword     = sprite_xword(vram_read_word(v, (uint16_t)(e + 6)));
             stop = sprite_draw_one(&L, y, height, sz, attr, xword, 0, &cut);
             if (stop) break;
         }
@@ -882,7 +903,7 @@ static void sprite_render_line(GVDP *v, int line, int total, int offset, int shi
             int y = (s->y & y_mask) - y_origin;
             int height = ((s->size & 3) + 1) << cell_h_shift;
             if (line >= y && line < y + height) {
-                stop = sprite_draw_one(&L, y, height, s->size, s->attr, s->x & 0x3FF, 1, &cut);
+                stop = sprite_draw_one(&L, y, height, s->size, s->attr, sprite_xword(s->x), 1, &cut);
                 if (stop != SPR_COUNT_FULL) s_stats.host_sat_sprites++;
                 if (stop) break;
             }
@@ -1162,6 +1183,11 @@ int gvdp_render_scanline(GVDP *v, int line, uint8_t *out)
         fetch_plane_span(v, plane_b + xo, n, base_b, wt, ht,
                          x - hs_b, line + vs_b, im2);
         x += n; xo += n;
+    }
+    if (s_plane_hook) {
+        if (pillar > 0) { memset(plane_a, 0, (size_t)pillar); memset(plane_b, 0, (size_t)pillar); }
+        if (right_bar > 0) { memset(plane_a + content_end, 0, (size_t)right_bar); memset(plane_b + content_end, 0, (size_t)right_bar); }
+        s_plane_hook(v, line, total, offset, plane_a, plane_b);
     }
 #else
     PlanePixelCache cache_a = { ~0u, 0 };

@@ -280,6 +280,26 @@ int  gvdp_set_ws_vscroll_column(int col, uint16_t vs_a, uint16_t vs_b);
 void gvdp_clear_ws_vscroll_column(int col);
 void gvdp_clear_ws_vscroll_columns(void);
 
+/* The planes' line, for a host whose widescreen margins show more than a name
+ * table holds (a 64-cell plane is 512 px round): called on every displayed line
+ * after planes A and B were fetched and before they are composited with the
+ * sprites. The host may rewrite any pixel of plane_a / plane_b, `total` output
+ * columns each, column = screen x + `offset`. A pixel: bits 0-5 the CRAM index,
+ * bit 6 opaque, bit 7 priority. Presentation only, outside the VDP struct; NULL
+ * (default) = off, output unchanged. Needs GENESIS_BATCHED_PLANES (the scalar
+ * path never holds a line's planes): returns 0, nothing set, without it. */
+typedef void (*GVDPPlaneHook)(const GVDP *v, int line, int total, int offset, uint8_t *plane_a, uint8_t *plane_b);
+int  gvdp_set_plane_hook(GVDPPlaneHook hook);
+
+/* Sprite x as a signed 16-bit word (the SAT's in VRAM and the host table's),
+ * still x + 128, for a host that moves sprites into widescreen margins: the
+ * hardware's 10 bits hold only a 1024-px round, and a sprite moved onto their 0
+ * would mask its lines. While on, only GVDP_SPRITE_X_MASK masks, in place of
+ * x = 0. 0 (default) = the hardware's 10 bits. Presentation only. */
+#define GVDP_SPRITE_X_MASK 0x8000u
+void gvdp_set_signed_sprite_x(int on);
+int  gvdp_signed_sprite_x(void);
+
 /* Host sprite table: entries a host draws past the hardware's 80 (64 in H32),
  * as if linked after the SAT chain's last entry, in array order (the link
  * byte is ignored). Same rules as SAT sprites: Y/size/name/attributes/X in the
