@@ -22,6 +22,11 @@ void ym2612_init(void);
  * before the first sound; a change after makes a new chip (reset). */
 void ym2612_set_model(int model);
 
+/* The low-pass on the chip's output: 0 the console's (the default; 3 dB down at 2.8 kHz), 1 a lighter
+ * one (1.7 dB down at half the sample rate, 26.6 kHz: fm_shadow.cpp's). Takes effect at the next
+ * sample; the chip is not reset. */
+void ym2612_set_light_filter(int on);
+
 /* Advance internal state by `cycles_68k` 68K cycles without any register
  * writes. Ticks envelope/phase/LFO for each operator. */
 void ym2612_advance(uint32_t cycles_68k);
