@@ -81,6 +81,14 @@ add_executable(vdp_host_sprite_test runtime/vdp_host_sprite_test.c
 target_include_directories(vdp_host_sprite_test PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../runner/video")
 add_test(NAME vdp_host_sprite COMMAND vdp_host_sprite_test)
 
+foreach(batched 0 1)
+    add_executable(vdp_wide_test_${batched} runtime/vdp_wide_test.c
+        "${CMAKE_CURRENT_LIST_DIR}/../runner/video/genesis_vdp.c")
+    target_include_directories(vdp_wide_test_${batched} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../runner/video")
+    target_compile_definitions(vdp_wide_test_${batched} PRIVATE GENESIS_BATCHED_PLANES=${batched})
+    add_test(NAME vdp_wide_${batched} COMMAND vdp_wide_test_${batched})
+endforeach()
+
 if(EXISTS "${CMAKE_SOURCE_DIR}/recomp-ui/src/recomp_launcher.h")
     if(TARGET SDL2::SDL2)
         add_executable(party_input_test runtime/party_input_test.c
