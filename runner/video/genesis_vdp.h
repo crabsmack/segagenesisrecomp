@@ -322,6 +322,24 @@ typedef struct GVDPHostSat {
 int      gvdp_set_host_sat(const GVDPHostSat *list, unsigned count);
 unsigned gvdp_host_sat_count(void);
 
+/* Sprite art outside VRAM: a host whose game found no room in VRAM for a
+ * sprite's patterns can name where they are instead. `sat` is indexed by SAT
+ * entry (nsat <= 80), `host` by host-table entry; src 0 = the pattern is in
+ * VRAM as always, else the sprite's patterns start at `src`, 32 bytes a cell in
+ * the sprite's own column-major order, read through `read` (four bytes, the
+ * first in the top byte) while its lines are drawn. An entry is used only while
+ * the sprite's attribute word equals `attr`, so a list set for another table
+ * draws nothing wrong. Flips, palette, priority, order, masking and limits are
+ * the sprite's as usual. Not for interlace mode 2 (64-byte cells: ignored).
+ * Copied; stays until set again (nsat = nhost = 0 clears). Presentation only. */
+typedef struct GVDPSpriteArt {
+    uint32_t src;
+    uint16_t attr;
+} GVDPSpriteArt;
+typedef uint32_t (*GVDPSpriteArtRead)(uint32_t src);
+int      gvdp_set_sprite_art(GVDPSpriteArtRead read, const GVDPSpriteArt *sat, unsigned nsat,
+                             const GVDPSpriteArt *host, unsigned nhost);
+
 /* Render counters (presentation, cumulative since the last reset; outside
  * the VDP struct). A sprite "on a line" is one whose rows cover it, counted
  * in link order over the SAT chain then the host table, on screen or not (off

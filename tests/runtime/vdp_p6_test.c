@@ -6,6 +6,7 @@
  *   - the authentic sprite pixel budget in widescreen
  *   - the host's rewrite of a line's planes (gvdp_set_plane_hook; batched only)
  *   - signed sprite x (gvdp_set_signed_sprite_x)
+ *   - sprite art outside VRAM (gvdp_set_sprite_art)
  * Build with GENESIS_BATCHED_PLANES=0 and =1 (both plane paths). */
 #include "genesis_vdp.h"
 #include <stdio.h>
@@ -29,7 +30,7 @@ static void base(void)
         memset(v.vram + t * 32, (t << 4) | t, 32);
     gvdp_set_ws_extra(0); gvdp_set_ws_canvas(0); gvdp_set_unlimited_sprites(0);
     gvdp_set_ws_authentic_sprite_budget(0); gvdp_clear_ws_vscroll_columns();
-    gvdp_set_host_sat(NULL, 0); gvdp_reset_stats();
+    gvdp_set_host_sat(NULL, 0); gvdp_set_sprite_art(NULL, NULL, 0, NULL, 0); gvdp_reset_stats();
 }
 
 static void sprite(int i, int sx, int sy, int size, int next, unsigned attr)
@@ -321,6 +322,43 @@ static void test_signed_x(void)
     puts("signed sprite x: no masking at x 512, the masking word masks");
 }
 
+/* host memory for the art: cell n's rows are colours (n + 5), its left pixel (n + 9) */
+static uint32_t art_word(uint32_t src)
+{
+    unsigned n = (src - 0x1000) / 32;
+    return 0x11111111u * (n + 5) + ((uint32_t)4 << 28);
+}
+
+static void test_sprite_art(void)
+{
+    GVDPSpriteArt sat[2] = { { 0, 0 }, { 0x1000, 0x07FF } }, host[1] = { { 0x1000, 0x0FFF } };
+    base();
+    gvdp_set_unlimited_sprites(1);
+    sprite(0, 0, 0, 0, 1, 0x0001);
+    sprite(1, 4, 0, 0x05, 0, 0x07FF);                   /* 2x2 cells at x 4, behind sprite 0 */
+    GVDPHostSat hs = { 128, 0x04, 0, 0x0FFF, 128 + 40 }; /* 2x1, H flip */
+    gvdp_set_host_sat(&hs, 1);
+    render(0); memcpy(ref, row, 320);                   /* the control: the patterns as VRAM has them */
+    CHECK(gvdp_set_sprite_art(art_word, sat, 2, host, 1));
+    render(0);
+    CHECK(row[0] == 1 && row[7] == 1);                  /* VRAM's sprite, and in front */
+    CHECK(row[8] == 5 && row[11] == 5);                 /* cell 0's pixels 4-7 */
+    CHECK(row[12] == 11 && row[13] == 7 && row[19] == 7 && row[20] == 0);   /* cell 2: column-major */
+    CHECK(row[40] == 6 && row[47] == 10 && row[48] == 5 && row[55] == 9);   /* flipped: cell 1, then cell 0 */
+    render(8);
+    CHECK(row[4] == 10 && row[5] == 6 && row[12] == 12);                    /* the second row: cells 1 and 3 */
+    /* another table's attribute word: the list is not used */
+    wr(0xF800 + 8 + 4, 0x0002);
+    render(0);
+    CHECK(row[8] == 2);
+    wr(0xF800 + 8 + 4, 0x07FF);
+    CHECK(gvdp_set_sprite_art(NULL, NULL, 0, NULL, 0)); /* cleared: byte-identical to the control */
+    render(0);
+    CHECK(!memcmp(ref, row, 320));
+    CHECK(!gvdp_set_sprite_art(NULL, sat, 2, NULL, 0) && !gvdp_set_sprite_art(art_word, sat, 81, NULL, 0));
+    puts("sprite art: read from the host's memory in the sprite's own place, cleared = VRAM");
+}
+
 int main(void)
 {
     printf("planes: %s\n", gvdp_plane_implementation());
@@ -330,6 +368,7 @@ int main(void)
     test_authentic_budget();
     test_plane_hook();
     test_signed_x();
+    test_sprite_art();
     puts("vdp_p6_test passed");
     return 0;
 }

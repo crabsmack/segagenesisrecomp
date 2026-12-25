@@ -642,6 +642,27 @@ int gvdp_set_host_sat(const GVDPHostSat *list, unsigned count)
 }
 unsigned gvdp_host_sat_count(void) { return s_host_sat_count; }
 
+/* Sprite art outside VRAM (genesis_vdp.h). */
+#define SAT_ENTRIES 80
+static GVDPSpriteArtRead s_art_read;
+static GVDPSpriteArt s_sat_art[SAT_ENTRIES], s_host_art[GVDP_HOST_SAT_MAX];
+static unsigned s_sat_art_count, s_host_art_count;
+int gvdp_set_sprite_art(GVDPSpriteArtRead read, const GVDPSpriteArt *sat, unsigned nsat,
+                        const GVDPSpriteArt *host, unsigned nhost)
+{
+    if (nsat > SAT_ENTRIES || nhost > GVDP_HOST_SAT_MAX || (!read && (nsat || nhost))) return 0;
+    if (nsat) memcpy(s_sat_art, sat, nsat * sizeof(*sat));
+    if (nhost) memcpy(s_host_art, host, nhost * sizeof(*host));
+    s_art_read = read;
+    s_sat_art_count = nsat;
+    s_host_art_count = nhost;
+    return 1;
+}
+static uint32_t sprite_art(const GVDPSpriteArt *list, unsigned count, unsigned i, uint16_t attr, int im2)
+{
+    return i < count && list[i].src && list[i].attr == attr && !im2 ? list[i].src : 0;
+}
+
 static GVDPStats s_stats;
 void gvdp_get_stats(GVDPStats *out) { *out = s_stats; }
 void gvdp_reset_stats(void) { memset(&s_stats, 0, sizeof(s_stats)); }
@@ -707,9 +728,10 @@ enum { SPR_GO = 0, SPR_COUNT_FULL = 1, SPR_PIXELS_FULL = 2 };
  * limit that ends the line: SPR_COUNT_FULL (this sprite is past the count and
  * is not drawn) or SPR_PIXELS_FULL (this sprite is drawn, cut to whole cells;
  * *cut = it lost pixels to the budget). A host-table sprite (host) raises no
- * status bit and leaves the VDP's carried masking state alone. */
+ * status bit and leaves the VDP's carried masking state alone. art: where the
+ * patterns are when not in VRAM (gvdp_set_sprite_art), else 0. */
 static int sprite_draw_one(SprLine *L, int y, int height, uint8_t sz, uint16_t attr,
-                           int xword, int host, int *cut)
+                           int xword, int host, uint32_t art, int *cut)
 {
     GVDP *v = L->v;
     uint8_t *drawn = L->drawn;
@@ -761,7 +783,8 @@ static int sprite_draw_one(SprLine *L, int y, int height, uint8_t sz, uint16_t a
         int cellx = hf ? hsz - 1 - cell : cell;
         int tileno = (tile + cellx * vsz + celly) & 0x07ff;
         uint16_t pa = (uint16_t)(tileno * tile_bytes + fy * 4);
-        uint32_t bits = ((uint32_t)v->vram[pa] << 24) |
+        uint32_t bits = art ? s_art_read(art + (uint32_t)(cellx * vsz + celly) * 32u + (uint32_t)fy * 4u) :
+            ((uint32_t)v->vram[pa] << 24) |
             ((uint32_t)v->vram[pa + 1] << 16) |
             ((uint32_t)v->vram[pa + 2] << 8) | v->vram[pa + 3];
         for (int fx = 0; fx < 8; ++fx) {
@@ -794,6 +817,9 @@ static int sprite_draw_one(SprLine *L, int y, int height, uint8_t sz, uint16_t a
         int tileno = (tile + cellx * vsz + celly) & 0x07FF;
         uint16_t pa = (uint16_t)(tileno * tile_bytes + fy * 4 + (fx >> 1));
         uint8_t byte = v->vram[pa & 0xFFFF];
+        if (art)
+            byte = (uint8_t)(s_art_read(art + (uint32_t)(cellx * vsz + celly) * 32u + (uint32_t)fy * 4u) >>
+                             (24 - (fx >> 1) * 8));
         int nib = (fx & 1) ? (byte & 0x0F) : (byte >> 4);
         if (nib == 0) continue;            /* transparent             */
 
@@ -883,7 +909,8 @@ static void sprite_render_line(GVDP *v, int line, int total, int offset, int shi
         if (line >= y && line < y + height) {
             uint16_t attr = vram_read_word(v, (uint16_t)(e + 4));
             int xword     = sprite_xword(vram_read_word(v, (uint16_t)(e + 6)));
-            stop = sprite_draw_one(&L, y, height, sz, attr, xword, 0, &cut);
+            stop = sprite_draw_one(&L, y, height, sz, attr, xword, 0,
+                                   sprite_art(s_sat_art, s_sat_art_count, (unsigned)link, attr, im2), &cut);
             if (stop) break;
         }
 
@@ -903,7 +930,8 @@ static void sprite_render_line(GVDP *v, int line, int total, int offset, int shi
             int y = (s->y & y_mask) - y_origin;
             int height = ((s->size & 3) + 1) << cell_h_shift;
             if (line >= y && line < y + height) {
-                stop = sprite_draw_one(&L, y, height, s->size, s->attr, sprite_xword(s->x), 1, &cut);
+                stop = sprite_draw_one(&L, y, height, s->size, s->attr, sprite_xword(s->x), 1,
+                                       sprite_art(s_host_art, s_host_art_count, h, s->attr, im2), &cut);
                 if (stop != SPR_COUNT_FULL) s_stats.host_sat_sprites++;
                 if (stop) break;
             }
